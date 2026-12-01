@@ -6,6 +6,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-fixcraft}
       POSTGRES_USER: ${POSTGRES_USER:-fixcraft}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    # No ports: declared so PostgreSQL stays private to the Compose network.
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -35,6 +36,7 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3001,http://localhost:3000}
       TRUST_PROXY: ${TRUST_PROXY:-1}
       DB_PATH: /app/data/fixcraft.db
+      # PostgreSQL connection checked by /health; "db" resolves via Compose DNS.
       PGHOST: db
       PGPORT: 5432
       PGUSER: ${POSTGRES_USER:-fixcraft}

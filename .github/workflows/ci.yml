@@ -1,5 +1,6 @@
 name: DevOps CI/CD
 
+# Run checks for PRs into main, updates pushed to main, and version tags.
 on:
   pull_request:
     branches: [main]
@@ -7,14 +8,17 @@ on:
     branches: [main]
     tags: ['v*.*.*']
 
+# Read source and publish images to GHCR.
 permissions:
   contents: read
   packages: write
 
 jobs:
+  # Test and build on both supported Node versions.
   test:
     name: Test & Build (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    # Keep the other Node job running if one version fails.
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +37,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Run tests once, printing a readable report and saving a JUnit XML report.
       - name: Run tests with JUnit report
         run: |
           mkdir -p test-results
@@ -44,6 +49,7 @@ jobs:
       - name: Build frontend bundle
         run: npm run build
 
+      # Keep the JUnit report available even when the test step fails.
       - name: Upload test report artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -52,6 +58,7 @@ jobs:
           path: test-results/junit-node-${{ matrix.node-version }}.xml
           retention-days: 14
 
+  # Build only after both test matrix jobs pass.
   build-and-push:
     name: Build & Publish Docker Image
     needs: test
@@ -64,6 +71,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Choose a version tag for releases, PR number for PR images, or commit SHA otherwise.
       - name: Compute image metadata
         id: meta
         run: |
@@ -78,6 +86,7 @@ jobs:
           echo "image_name=${IMAGE_NAME}" >> "${GITHUB_OUTPUT}"
           echo "image_tag=${IMAGE_TAG}" >> "${GITHUB_OUTPUT}"
 
+      # PR images are built but not published.
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
@@ -86,6 +95,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Embed the selected image tag in the app's health response.
       - name: Build Docker image
         run: |
           docker build \
@@ -93,14 +103,16 @@ jobs:
             -t "${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}" \
             .
 
+      # Publish on main and tag runs; skip PRs.
       - name: Push Docker image
         if: github.event_name != 'pull_request'
         run: docker push "${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.image_tag }}"
 
+  # Deploy a release tag only after its image has been published.
   deploy:
     name: Deploy & Healthcheck
     needs: build-and-push
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') # Ignore pull requests and ordinary main pushes.
     runs-on: ubuntu-latest
 
     steps:
@@ -114,6 +126,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Use temporary test credentials and pull the already-published image, without rebuilding.
       - name: Deploy published image without rebuilding
         env:
           IMAGE_NAME: ${{ needs.build-and-push.outputs.image_name }}
@@ -127,6 +140,7 @@ jobs:
           docker compose up -d --no-build --wait
           docker compose ps
 
+      # Retry startup, then require both the app and PostgreSQL statuses to be healthy.
       - name: Verify live /health endpoint
         run: |
           for i in $(seq 1 15); do
@@ -141,6 +155,7 @@ jobs:
           docker compose logs
           exit 1
 
+      # Remove this temporary test deployment and its volumes, including after failures.
       - name: Tear down test deployment
         if: always()
         env:
